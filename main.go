@@ -4,6 +4,13 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"time"
+)
+
+const (
+	PORT          = "6969"
+	message_limit = 1.0
+	BanLimit      = 10 * 60.0
 )
 
 type messageType int
@@ -21,30 +28,66 @@ type Message struct {
 }
 
 type Client struct {
-	conn     net.Conn
-	outgoing chan string
+	conn        net.Conn
+	LastMessage time.Time
+	StrikeCount int
 }
 
+// TODO: ADD a rate Limiter to the client connection
 func server(message chan Message) {
-	conns := map[string]net.Conn{}
+	clients := map[string]*Client{}
+	bannedMfs := map[string]time.Time{}
 	for {
 		msg := <-message
 		switch msg.Type {
 		case ClientConnected:
-			log.Printf("Client %s Connected", msg.Conn.RemoteAddr())
-			conns[msg.Conn.RemoteAddr().String()] = msg.Conn
+			addr := msg.Conn.RemoteAddr().(*net.TCPAddr)
+			bannedAt, banned := bannedMfs[addr.IP.String()]
+
+			if banned {
+				if time.Now().Sub(bannedAt).Seconds() >= BanLimit {
+					delete(bannedMfs, addr.IP.String())
+					banned = false
+				}
+			}
+
+			if !banned {
+				log.Printf("Client %s Connected", msg.Conn.RemoteAddr())
+				clients[msg.Conn.RemoteAddr().String()] = &Client{
+					conn:        msg.Conn,
+					LastMessage: time.Now(),
+				}
+			} else {
+				msg.Conn.Close()
+			}
+
 		case ClientDisconnected:
 			log.Printf("Client %s Disconnected", msg.Conn.RemoteAddr())
-			delete(conns, msg.Conn.RemoteAddr().String())
+			delete(clients, msg.Conn.RemoteAddr().String())
 		case NewMessage:
-			log.Printf("Client %s sent message %s", msg.Conn.RemoteAddr(), msg.Text)
-			for _, Conn := range conns {
-				if Conn.RemoteAddr().String() != msg.Conn.RemoteAddr().String() {
-					_, err := Conn.Write([]byte(msg.Text))
-					if err != nil {
-						//TODO: remove the connection from the list
-						fmt.Printf("Could not send data to %s because %s", Conn.RemoteAddr(), err)
+			authorAddr := msg.Conn.RemoteAddr().(*net.TCPAddr)
+			addr := msg.Conn.RemoteAddr().String()
+			now := time.Now()
+			author := clients[addr]
+
+			if now.Sub(author.LastMessage).Seconds() >= message_limit {
+				author.LastMessage = now
+				author.StrikeCount = 0
+				log.Printf("Client %s sent message %s", msg.Conn.RemoteAddr(), msg.Text)
+				for _, client := range clients {
+					if client.conn.RemoteAddr().String() != addr {
+						_, err := client.conn.Write([]byte(msg.Text))
+						if err != nil {
+							//TODO: remove the connection from the list
+							fmt.Printf("Could not send data to %s because %s", client.conn.RemoteAddr(), err)
+						}
 					}
+				}
+			} else {
+				author.StrikeCount += 1
+				if author.StrikeCount >= 10 {
+					bannedMfs[authorAddr.IP.String()] = now
+					author.conn.Close()
 				}
 			}
 		}
@@ -75,14 +118,12 @@ func client(conn net.Conn, messages chan Message) {
 // Address to bind to -> Resolve address -> listen to connections on that address ->
 // Accept connections -> handle connections
 func main() {
-	const Port = "6969"
-
-	ln, err := net.Listen("tcp", ":"+Port)
+	ln, err := net.Listen("tcp", ":"+PORT)
 	if err != nil {
-		log.Fatalf("Could not connect to epic port %s", Port)
+		log.Fatalf("Could not connect to epic port %s", PORT)
 	}
 
-	log.Printf("Listening to TCP connections on port %s....", Port)
+	log.Printf("Listening to TCP connections on port %s....", PORT)
 	messages := make(chan Message)
 	go server(messages)
 
