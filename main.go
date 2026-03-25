@@ -9,15 +9,15 @@ import (
 )
 
 const (
-	PORT          = "6969"
-	message_limit = 1.0
-	BanLimit      = 10 * 60.0
+	PORT         = "6969"
+	messageLimit = 1.0
+	BanLimit     = 10 * 60.0
 )
 
 type messageType int
 
 const (
-	ClientConnected messageType = iota + 1 //iota basically makes the values int the enums numeric like 1, 2, 3 etc
+	ClientConnected messageType = iota + 1 // iota basically makes the values int the enums numeric like 1, 2, 3 etc
 	ClientDisconnected
 	NewMessage
 )
@@ -46,7 +46,7 @@ func server(message chan Message) {
 			addr := msg.Conn.RemoteAddr().(*net.TCPAddr)
 			bannedAt, banned := bannedMfs[addr.IP.String()]
 			if banned {
-				if time.Now().Sub(bannedAt).Seconds() >= BanLimit {
+				if time.Since(bannedAt).Seconds() >= BanLimit {
 					delete(bannedMfs, addr.IP.String())
 					banned = false
 				}
@@ -72,7 +72,7 @@ func server(message chan Message) {
 			now := time.Now()
 			author := clients[authorAddr.String()]
 			if author != nil {
-				if now.Sub(author.LastMessage).Seconds() >= message_limit {
+				if now.Sub(author.LastMessage).Seconds() >= messageLimit {
 					if utf8.ValidString(msg.Text) {
 						author.LastMessage = now
 						author.StrikeCount = 0
@@ -81,7 +81,7 @@ func server(message chan Message) {
 							if client.conn.RemoteAddr().String() != authorAddr.String() {
 								_, err := client.conn.Write([]byte(msg.Text))
 								if err != nil {
-									//TODO: remove the connection from the list
+									// TODO: remove the connection from the list
 									fmt.Printf("Could not send data to %s because %s", client.conn.RemoteAddr(), err)
 								}
 							}
@@ -103,11 +103,12 @@ func server(message chan Message) {
 					}
 				}
 			} else {
-				msg.Conn.Close() //Just in case someone sent a message just before they were banned
+				msg.Conn.Close() // Just in case someone sent a message just before they were banned
 			}
 		}
 	}
 }
+
 func client(conn net.Conn, messages chan Message) {
 	buffer := make([]byte, 512)
 	for {
@@ -145,7 +146,7 @@ func main() {
 	go server(messages)
 
 	for {
-		//Accept incoming TCP connections
+		// Accept incoming TCP connections
 		conn, err := ln.Accept()
 		if err != nil {
 			log.Printf("Error listening to connections")
